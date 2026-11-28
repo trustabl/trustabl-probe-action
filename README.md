@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: trustabl/trustabl-probe-action@v1
+      - uses: trustabl/trustabl-probe-action@v0.1.0
         with:
           source: tools/weather
           fail-on: critical
@@ -30,7 +30,7 @@ Findings show as annotations on the pull request, and the job summary lists the 
 ### Run the tool in the sandbox
 
 ```yaml
-      - uses: trustabl/trustabl-probe-action@v1
+      - uses: trustabl/trustabl-probe-action@v0.1.0
         with:
           source: tools/weather
           entrypoints: tool.py
