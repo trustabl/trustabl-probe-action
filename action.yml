@@ -1,0 +1,157 @@
+name: Trustabl Probe - Agent tool network allow list
+description: >-
+  Check an AI agent tool before shipping: least-privilege network allow list,
+  readiness score and fix hints. No API key.
+author: trustabl
+branding:
+  icon: globe
+  color: gray-dark
+
+inputs:
+  source:
+    description: Directory of the agent tool to check (Python, Go, JavaScript/TypeScript, Ruby, Shell).
+    required: false
+    default: "."
+  entrypoints:
+    description: Entry point files inside the source directory, separated by spaces or new lines. Empty = Probe finds them.
+    required: false
+    default: ""
+  sandbox:
+    description: Also run the tool in a network-blocked Docker sandbox to catch runtime problems (needs Docker, e.g. ubuntu-latest).
+    required: false
+    default: "false"
+  allow-write-tools:
+    description: Let the sandbox run tools that look destructive (network writes, deletes, payments). Use staging credentials.
+    required: false
+    default: "false"
+  allow-list:
+    description: Path to a declared allow list (one host, CIDR or *.suffix per line). Observed destinations not on it are flagged.
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail the step on findings at or above this severity: critical, warning, or none."
+    required: false
+    default: "none"
+  version:
+    description: Probe release to run. The default is the release this version of the action is pinned to.
+    required: false
+    default: "0.5.0"
+
+outputs:
+  readiness-score:
+    description: Production readiness score, 0 to 100.
+    value: ${{ steps.report.outputs.readiness-score }}
+  critical:
+    description: Number of critical findings.
+    value: ${{ steps.report.outputs.critical }}
+  warnings:
+    description: Number of warning findings.
+    value: ${{ steps.report.outputs.warnings }}
+  allow-list:
+    description: Observed network destinations as host:port, comma separated.
+    value: ${{ steps.report.outputs.allow-list }}
+  policy-path:
+    description: Path of the draft OpenShell network policy.
+    value: ${{ steps.report.outputs.policy-path }}
+  findings-path:
+    description: Path of probe.findings.json.
+    value: ${{ steps.report.outputs.findings-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Probe (checksum verified)
+      id: install
+      shell: bash
+      env:
+        V: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        V="${V#v}"
+        case "$RUNNER_OS" in
+          Windows) OS=windows; EXT=zip; EXE=autofix.exe ;;
+          macOS)   OS=darwin;  EXT=tar.gz; EXE=autofix ;;
+          *)       OS=linux;   EXT=tar.gz; EXE=autofix ;;
+        esac
+        case "$RUNNER_ARCH" in ARM64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
+        [ "$OS" = windows ] && ARCH=amd64
+        A="autofix_${V}_${OS}_${ARCH}.${EXT}"
+        U="https://github.com/trustabl/agent-network-access-probe/releases/download/v${V}"
+        D="$RUNNER_TOOL_CACHE/trustabl-probe/$V"; T="$(mktemp -d)"
+        curl -fsSL "$U/$A" -o "$T/$A"
+        curl -fsSL "$U/checksums.txt" -o "$T/checksums.txt"
+        SUM=sha256sum; command -v sha256sum >/dev/null || SUM="shasum -a 256"
+        ( cd "$T" && L="$(grep " $A\$" checksums.txt)" && [ -n "$L" ] && echo "$L" | $SUM -c - )
+        mkdir -p "$D"
+        if [ "$EXT" = zip ]; then unzip -oq "$T/$A" -d "$D"; else tar -xzf "$T/$A" -C "$D"; fi
+        chmod +x "$D/$EXE"
+        echo "bin=$D/$EXE" >> "$GITHUB_OUTPUT"
+
+    - name: Run Probe
+      shell: bash
+      env:
+        PROBE_BIN: ${{ steps.install.outputs.bin }}
+        SRC: ${{ inputs.source }}
+        ENTRYPOINTS: ${{ inputs.entrypoints }}
+        SANDBOX: ${{ inputs.sandbox }}
+        WRITE_TOOLS: ${{ inputs.allow-write-tools }}
+        ALLOW_LIST: ${{ inputs.allow-list }}
+      run: |
+        set -euo pipefail
+        args=(fix --source "$SRC" --no-sign --output json)
+        for e in $ENTRYPOINTS; do args+=(--entrypoint "$e"); done
+        [ "$SANDBOX" = true ] && args+=(--sandbox --runner docker)
+        [ "$WRITE_TOOLS" = true ] && args+=(--allow-write-tools)
+        [ -n "$ALLOW_LIST" ] && args+=(--allow-list "$ALLOW_LIST")
+        "$PROBE_BIN" "${args[@]}" > /dev/null
+
+    - name: Report
+      id: report
+      shell: bash
+      env:
+        SRC: ${{ inputs.source }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        for PYTHON in python3 python; do "$PYTHON" -c "" 2>/dev/null && break; done
+        "$PYTHON" - <<'PY'
+        import json, os, sys
+        src = os.environ["SRC"]
+        p = lambda n: os.path.join(src, n)
+        findings = json.load(open(p("probe.findings.json"), encoding="utf-8")).get("findings") or []
+        att = json.load(open(p("autofix-attestation.json"), encoding="utf-8"))
+        score = att.get("production_readiness_score", "")
+        calls = [f'{c["host"]}:{c["port"]}' for c in att.get("network_calls") or []]
+        sev = lambda s: sum(1 for f in findings if f.get("severity") == s)
+        crit, warn, info = sev("critical"), sev("warning"), sev("info")
+        out = {"readiness-score": score, "critical": crit, "warnings": warn,
+               "allow-list": ",".join(calls), "policy-path": p("network_policies.draft.yaml"),
+               "findings-path": p("probe.findings.json")}
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as o:
+            for k, v in out.items():
+                o.write(f"{k}={v}\n")
+        order = {"critical": 0, "warning": 1, "info": 2}
+        rows = sorted(findings, key=lambda f: order.get(f.get("severity"), 3))
+        esc = lambda s: str(s or "").replace("|", r"\|").replace("\n", " ")
+        # workflow-command encoding: data escapes % CR LF; properties also : and ,
+        data = lambda s: str(s or "").replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        prop = lambda s: data(s).replace(":", "%3A").replace(",", "%2C")
+        md = [f"## Trustabl Probe: `{src}`", "",
+              f"**Readiness score:** {score}/100 · **Critical:** {crit} · **Warnings:** {warn} · **Info:** {info}", "",
+              "### Network allow list", ""]
+        md += [f"- `{c}`" for c in calls] or ["- (no network destinations observed)"]
+        md += ["", f"Draft policy: `{out['policy-path']}`", ""]
+        if rows:
+            md += ["### Findings", "", "| Severity | Finding | File |", "|---|---|---|"]
+            md += [f"| {esc(f.get('severity'))} | {esc(f.get('title'))} | `{esc(f.get('file'))}` |" for f in rows[:50]]
+            if len(rows) > 50:
+                md.append(f"\n{len(rows) - 50} more in `{out['findings-path']}`.")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+            s.write("\n".join(md) + "\n")
+        for f in rows:
+            level = {"critical": "error", "warning": "warning"}.get(f.get("severity"), "notice")
+            print(f"::{level} file={prop(f.get('file'))},title={prop('Probe: ' + str(f.get('title') or ''))}::{data(str(f.get('fix_hint') or '')[:1000])}")
+        fail_on = os.environ["FAIL_ON"].strip().lower()
+        if (fail_on == "critical" and crit) or (fail_on == "warning" and (crit or warn)):
+            print(f"::error::Probe found {crit} critical and {warn} warning findings (fail-on: {fail_on}).")
+            sys.exit(1)
+        PY
