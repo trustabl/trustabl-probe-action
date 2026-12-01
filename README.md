@@ -63,7 +63,7 @@ Probe writes its reports into the source directory. Upload them if you want to k
 | `allow-write-tools` | `false` | Let the sandbox run tools that look destructive. |
 | `allow-list` | | Path to a declared allow list (one host, CIDR or `*.suffix` per line). Observed destinations not on it are flagged. |
 | `fail-on` | `none` | Fail the step on findings at or above this severity: `critical`, `warning` or `none`. |
-| `version` | `0.5.0` | Probe release to run. |
+| `version` | `0.5.1` | Probe release to run. |
 
 ## Outputs
 
