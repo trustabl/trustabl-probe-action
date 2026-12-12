@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: trustabl/trustabl-probe-action@v0.1.1
+      - uses: trustabl/trustabl-probe-action@v0.2.0
         with:
           source: tools/weather
           fail-on: critical
@@ -30,7 +30,7 @@ Findings show as annotations on the pull request, and the job summary lists the 
 ### Run the tool in the sandbox
 
 ```yaml
-      - uses: trustabl/trustabl-probe-action@v0.1.1
+      - uses: trustabl/trustabl-probe-action@v0.2.0
         with:
           source: tools/weather
           entrypoints: tool.py
@@ -85,7 +85,7 @@ The download is checked against that release's `checksums.txt` before it runs. A
 To pin Probe for reproducible results, set the version:
 
 ```yaml
-      - uses: trustabl/trustabl-probe-action@v0.1.1
+      - uses: trustabl/trustabl-probe-action@v0.2.0
         with:
           version: v0.5.1
 ```
