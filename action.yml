@@ -33,9 +33,9 @@ inputs:
     required: false
     default: "none"
   version:
-    description: Probe release to run. The default is the release this version of the action is pinned to.
+    description: Probe release to run. `latest` (default) resolves the newest release at run time; set an exact tag such as v0.5.1 to pin one.
     required: false
-    default: "0.5.1"
+    default: "latest"
 
 outputs:
   readiness-score:
@@ -68,6 +68,20 @@ runs:
       run: |
         set -euo pipefail
         V="${V#v}"
+        if [ -z "$V" ] || [ "$V" = latest ]; then
+          # Resolve through the /releases/latest redirect, not the REST API, so busy CI
+          # is not hit by the unauthenticated API rate limit. Never a prerelease.
+          R="https://github.com/trustabl/agent-network-access-probe/releases/latest"
+          L="$(curl -sSI --retry 3 --max-time 30 -o /dev/null -w '%{redirect_url}' "$R" | tr -d '\r' || true)"
+          case "$L" in
+            */releases/tag/*) V="${L##*/releases/tag/}"; V="${V#v}" ;;
+            *) echo "::error::Could not resolve the latest Probe release from $R (got: ${L:-no redirect}). Set the version input to an exact release, for example v0.5.1."; exit 1 ;;
+          esac
+          case "$V" in *[!0-9A-Za-z._-]*|"") echo "::error::Unexpected release tag from $R: $V"; exit 1 ;; esac
+          echo "Probe version: v$V (resolved from latest)"
+        else
+          echo "Probe version: v$V"
+        fi
         case "$RUNNER_OS" in
           Windows) OS=windows; EXT=zip; EXE=autofix.exe ;;
           macOS)   OS=darwin;  EXT=tar.gz; EXE=autofix ;;
