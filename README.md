@@ -63,7 +63,7 @@ Probe writes its reports into the source directory. Upload them if you want to k
 | `allow-write-tools` | `false` | Let the sandbox run tools that look destructive. |
 | `allow-list` | | Path to a declared allow list (one host, CIDR or `*.suffix` per line). Observed destinations not on it are flagged. |
 | `fail-on` | `none` | Fail the step on findings at or above this severity: `critical`, `warning` or `none`. |
-| `version` | `0.5.1` | Probe release to run. |
+| `version` | `latest` | Probe release to run. `latest` resolves the newest release at run time; set an exact tag such as `v0.5.1` to pin one. |
 
 ## Outputs
 
@@ -78,7 +78,17 @@ Probe writes its reports into the source directory. Upload them if you want to k
 
 ## How it installs Probe
 
-The action downloads the pinned Probe release from [GitHub Releases](https://github.com/trustabl/agent-network-access-probe/releases) and checks it against the release's `checksums.txt` before running it. A mismatch stops the job. It runs on Linux, macOS and Windows runners.
+By default (`version: latest`) the action runs the newest Probe release from [GitHub Releases](https://github.com/trustabl/agent-network-access-probe/releases), so new releases are picked up automatically with no change to this action. `latest` is resolved at run time from the redirect at `.../releases/latest`, not the GitHub API, so it is not subject to API rate limits, and it never picks a prerelease. The resolved version is printed in the step log (`Probe version: v0.5.1 (resolved from latest)`). If `latest` cannot be resolved the step fails with a clear message.
+
+The download is checked against that release's `checksums.txt` before it runs. A mismatch stops the job. It runs on Linux, macOS and Windows runners.
+
+To pin Probe for reproducible results, set the version:
+
+```yaml
+      - uses: trustabl/trustabl-probe-action@v0.1.1
+        with:
+          version: v0.5.1
+```
 
 ## Related
 
